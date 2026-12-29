@@ -1,0 +1,169 @@
+name: skyreserve-production
+
+x-hardening: &hardening
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  db:
+    <<: *hardening
+    image: postgres:17
+    user: "postgres:postgres"
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
+      POSTGRES_USER: skyreserve_bootstrap
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_INITDB_ARGS: "--auth-local=scram-sha-256 --auth-host=scram-sha-256"
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      SKYRESERVE_MIGRATION_PASSWORD: ${SKYRESERVE_MIGRATION_PASSWORD:?Set SKYRESERVE_MIGRATION_PASSWORD}
+      SKYRESERVE_APP_PASSWORD: ${SKYRESERVE_APP_PASSWORD:?Set SKYRESERVE_APP_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./ops/production/postgres/10-bootstrap.sh:/docker-entrypoint-initdb.d/10-bootstrap.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [data]
+
+  migrate:
+    <<: *hardening
+    build:
+      context: ./backend
+      target: migration
+    init: true
+    environment:
+      DATABASE_URL: &migration_url "postgresql://skyreserve_migrator:${SKYRESERVE_MIGRATION_PASSWORD:?Set SKYRESERVE_MIGRATION_PASSWORD}@db:5432/${POSTGRES_DB:?Set POSTGRES_DB}?schema=public"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [data]
+
+  db-acl:
+    <<: *hardening
+    image: postgres:17
+    user: "postgres:postgres"
+    init: true
+    environment:
+      PGDATABASE: ${POSTGRES_DB:?Set POSTGRES_DB}
+      PGHOST: db
+      PGUSER: skyreserve_migrator
+      PGPASSWORD: ${SKYRESERVE_MIGRATION_PASSWORD:?Set SKYRESERVE_MIGRATION_PASSWORD}
+    command: ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-f", "/ops/runtime-grants.sql"]
+    volumes:
+      - ./ops/production/postgres/runtime-grants.sql:/ops/runtime-grants.sql:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [data]
+
+  backend:
+    <<: *hardening
+    build:
+      context: ./backend
+      target: production
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 40s
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: "postgresql://skyreserve_app:${SKYRESERVE_APP_PASSWORD:?Set SKYRESERVE_APP_PASSWORD}@db:5432/${POSTGRES_DB:?Set POSTGRES_DB}?schema=public"
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Set JWT_ACCESS_SECRET}
+      SKYRESERVE_BFF_KEY: ${SKYRESERVE_BFF_KEY:?Set SKYRESERVE_BFF_KEY}
+      FRONTEND_URL: ${FRONTEND_URL:?Set an HTTPS FRONTEND_URL}
+      SMTP_HOST: ${SMTP_HOST:?Set SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT:?Set SMTP_PORT}
+      SMTP_TLS_MODE: ${SMTP_TLS_MODE:?Set SMTP_TLS_MODE}
+      SMTP_USER: ${SMTP_USER:?Set SMTP_USER}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:?Set SMTP_PASSWORD}
+      SMTP_FROM: ${SMTP_FROM:?Set SMTP_FROM}
+    depends_on:
+      db-acl:
+        condition: service_completed_successfully
+    networks: [data, application]
+
+  frontend:
+    <<: *hardening
+    build:
+      context: ./frontend
+      target: production
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      BACKEND_API_URL: http://backend:3000
+      FRONTEND_URL: ${FRONTEND_URL:?Set an HTTPS FRONTEND_URL}
+      SKYRESERVE_INGRESS_KEY: ${SKYRESERVE_INGRESS_KEY:?Set SKYRESERVE_INGRESS_KEY}
+      SKYRESERVE_BFF_KEY: ${SKYRESERVE_BFF_KEY:?Set SKYRESERVE_BFF_KEY}
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks: [application, ingress]
+
+  gateway:
+    <<: *hardening
+    image: nginx:stable-alpine
+    user: "${SKYRESERVE_TLS_UID:?Set SKYRESERVE_TLS_UID}:${SKYRESERVE_TLS_GID:?Set SKYRESERVE_TLS_GID}"
+    init: true
+    restart: unless-stopped
+    stop_signal: SIGQUIT
+    stop_grace_period: 30s
+    read_only: true
+    tmpfs:
+      - /tmp
+    entrypoint: ["/bin/sh", "/ops/start-production.sh"]
+    environment:
+      SKYRESERVE_INGRESS_KEY: ${SKYRESERVE_INGRESS_KEY:?Set SKYRESERVE_INGRESS_KEY}
+    ports:
+      - "${SKYRESERVE_HTTPS_BIND:-127.0.0.1}:${SKYRESERVE_HTTPS_PORT:-8443}:8443"
+    volumes:
+      - ./infra/nginx/start-production.sh:/ops/start-production.sh:ro
+      - ./infra/nginx/production.conf.template:/ops/nginx.conf.template:ro
+      - type: bind
+        source: ${SKYRESERVE_TLS_CERT:?Set SKYRESERVE_TLS_CERT}
+        target: /run/tls/fullchain.pem
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${SKYRESERVE_TLS_KEY:?Set SKYRESERVE_TLS_KEY}
+        target: /run/tls/privkey.pem
+        read_only: true
+        bind: { create_host_path: false }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/healthz"]
+      interval: 10s
+      timeout: 4s
+      retries: 5
+    depends_on:
+      frontend:
+        condition: service_healthy
+    networks: [ingress]
+
+  operations:
+    <<: *hardening
+    profiles: [ops]
+    build:
+      context: ./backend
+      target: ops
+    init: true
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: *migration_url
+    command: ["node", "dist/prisma/seed-production-flights.js"]
+    depends_on:
+      db-acl:
+        condition: service_completed_successfully
+    networks: [data]
+
+networks:
+  data:
+    internal: true
+  application:
+  ingress:
+
+volumes:
+  postgres_data:

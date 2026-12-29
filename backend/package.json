@@ -1,0 +1,51 @@
+{
+  "name": "skyreserve-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "build": "tsc --noEmit && esbuild src/server.ts prisma/create-production-admin.ts prisma/seed-production-flights.ts --outbase=. --outdir=dist --bundle --platform=node --target=node24 --format=esm --packages=external",
+    "typecheck": "tsc --noEmit",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:studio": "prisma studio"
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "^7.0.0",
+    "@prisma/client": "^7.0.0",
+    "bcryptjs": "^3.0.3",
+    "dotenv": "^17.0.0",
+    "express": "^5.0.0",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^8.0.0",
+    "jsonwebtoken": "^9.0.3",
+    "nodemailer": "^10.6.7",
+    "pg": "^8.0.0",
+    "swagger-ui-express": "^5.0.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@apidevtools/swagger-parser": "^13.1.0",
+    "@types/express": "^5.0.0",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^24.0.0",
+    "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8.0.0",
+    "@types/swagger-ui-express": "^4.1.8",
+    "esbuild": "0.28.2",
+    "prisma": "^7.0.0",
+    "tsx": "^4.0.0",
+    "typescript": "~5.9.3"
+  },
+  "overrides": {
+    "@prisma/config@7.10.1": {
+      "effect": "3.22.1"
+    },
+    "prisma": {
+      ".": "$prisma",
+      "mysql2": "3.25.0"
+    }
+  }
+}

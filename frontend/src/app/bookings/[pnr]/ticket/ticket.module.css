@@ -1,0 +1,25 @@
+@media print {
+  :global(body):has(> .page[data-ticket-print]) {
+    background: white !important;
+  }
+
+  :global(body):has(> .page[data-ticket-print]) > :global(:is(.site-header, .site-footer, .skip-link, nextjs-portal)),
+  .controls {
+    display: none !important;
+  }
+
+  .page {
+    width: auto !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    color: #111827;
+  }
+
+  .ticket {
+    break-inside: avoid;
+    border: 1px solid #697787;
+    box-shadow: none;
+  }
+}

@@ -1,0 +1,3 @@
+body:has(> [data-admin-shell]) > :is(.site-header, .site-footer) {
+  display: none;
+}

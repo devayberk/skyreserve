@@ -1,0 +1,4 @@
+services:
+  backend:
+    environment:
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?JWT secret is required}

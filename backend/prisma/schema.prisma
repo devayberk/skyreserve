@@ -1,0 +1,275 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+model User {
+  disabledAt      DateTime?
+  lastLoginAt     DateTime?
+  roundTrips      RoundTrip[]
+  reservations    Reservation[]
+  id              String        @id @default(uuid())
+  firstName       String
+  lastName        String
+  email           String        @unique
+  passwordHash    String
+  role            Role          @default(USER)
+  emailVerifiedAt DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  sessions          Session[]
+  passwordReset     PasswordResetToken?
+  emailVerification EmailVerificationToken?
+  bookingRequests   BookingIdempotency[]
+}
+
+model Session {
+  id               String    @id @default(uuid())
+  userId           String
+  refreshTokenHash String    @unique
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model PasswordResetToken {
+  id        String   @id @default(uuid())
+  userId    String   @unique
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+}
+
+model EmailVerificationToken {
+  id        String   @id @default(uuid())
+  userId    String   @unique
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+}
+
+model Airport {
+  departures Flight[] @relation("DepartureAirport")
+  arrivals   Flight[] @relation("ArrivalAirport")
+  id         String   @id @default(uuid())
+  iataCode   String   @unique
+  name       String
+  city       String
+  country    String
+  timezone   String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model Airline {
+  flights   Flight[]
+  id        String   @id @default(uuid())
+  iataCode  String   @unique
+  name      String
+  country   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Aircraft {
+  flights       Flight[]
+  id            String   @id @default(uuid())
+  code          String   @unique
+  manufacturer  String
+  model         String
+  economySeats  Int
+  businessSeats Int
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+enum FlightStatus {
+  SCHEDULED
+  CANCELLED
+  DEPARTED
+  ARRIVED
+}
+
+model Flight {
+  reservations       Reservation[]
+  seats              Seat[]
+  id                 String        @id @default(uuid())
+  flightNumber       String
+  airlineId          String
+  aircraftId         String
+  departureAirportId String
+  arrivalAirportId   String
+
+  departureDate DateTime @db.Date
+  departureAt   DateTime @db.Timestamptz(3)
+  arrivalAt     DateTime @db.Timestamptz(3)
+
+  economyPriceMinor  Int
+  businessPriceMinor Int
+  availableEconomy   Int
+  availableBusiness  Int
+  currency           String @default("TRY")
+
+  status FlightStatus @default(SCHEDULED)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  airline  Airline  @relation(fields: [airlineId], references: [id])
+  aircraft Aircraft @relation(fields: [aircraftId], references: [id])
+
+  departureAirport Airport @relation("DepartureAirport", fields: [departureAirportId], references: [id])
+  arrivalAirport   Airport @relation("ArrivalAirport", fields: [arrivalAirportId], references: [id])
+
+  @@unique([flightNumber, departureAt])
+  @@index([departureAirportId, arrivalAirportId, departureDate])
+}
+
+enum CabinClass {
+  ECONOMY
+  BUSINESS
+}
+
+enum SeatStatus {
+  AVAILABLE
+  BOOKED
+}
+
+model Seat {
+  passengers Passenger[]
+  id         String      @id @default(uuid())
+  flightId   String
+  seatNumber String
+  rowNumber  Int
+  seatLetter String
+  cabin      CabinClass
+  status     SeatStatus  @default(AVAILABLE)
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+
+  flight Flight @relation(fields: [flightId], references: [id], onDelete: Cascade)
+
+  @@unique([flightId, seatNumber])
+  @@index([flightId, cabin, status])
+}
+
+enum ReservationStatus {
+  CONFIRMED
+  CANCELLED
+}
+
+model Reservation {
+  roundTripId     String?
+  tripLeg         TripLeg?
+  roundTrip       RoundTrip?        @relation(fields: [roundTripId], references: [id])
+  id              String            @id @default(uuid())
+  pnr             String            @unique
+  userId          String
+  flightId        String
+  cabin           CabinClass
+  passengerCount  Int
+  totalPriceMinor Int
+  currency        String
+  status          ReservationStatus @default(CONFIRMED)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  cancelledAt     DateTime?
+
+  user           User                @relation(fields: [userId], references: [id])
+  flight         Flight              @relation(fields: [flightId], references: [id])
+  passengers     Passenger[]
+  bookingRequest BookingIdempotency?
+
+  @@index([userId])
+  @@index([flightId])
+}
+
+model Passenger {
+  ticket        Ticket?
+  id            String  @id @default(uuid())
+  reservationId String
+  seatId        String
+  firstName     String
+  lastName      String
+  priceMinor    Int
+
+  reservation Reservation @relation(fields: [reservationId], references: [id])
+  seat        Seat        @relation(fields: [seatId], references: [id])
+
+  @@unique([reservationId, seatId])
+  @@index([seatId])
+}
+
+model Ticket {
+  id           String   @id @default(uuid())
+  ticketNumber String   @unique
+  passengerId  String   @unique
+  createdAt    DateTime @default(now())
+
+  passenger Passenger @relation(fields: [passengerId], references: [id])
+}
+
+enum TripLeg {
+  OUTBOUND
+  RETURN
+}
+
+model RoundTrip {
+  id        String   @id @default(uuid())
+  userId    String
+  createdAt DateTime @default(now())
+
+  user           User                @relation(fields: [userId], references: [id])
+  reservations   Reservation[]
+  bookingRequest BookingIdempotency?
+
+  @@index([userId])
+}
+
+model BookingIdempotency {
+  userId        String
+  key           String   @db.Uuid
+  requestHash   String   @db.VarChar(64)
+  reservationId String?  @unique
+  roundTripId   String?  @unique
+  createdAt     DateTime @default(now())
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reservation Reservation? @relation(fields: [reservationId], references: [id], onDelete: Restrict)
+  roundTrip   RoundTrip?   @relation(fields: [roundTripId], references: [id], onDelete: Restrict)
+
+  @@id([userId, key])
+}
+
+model RateLimitBucket {
+  keyHash   String   @db.Char(64)
+  expiresAt DateTime
+  count     Int
+
+  @@id([keyHash, expiresAt])
+  @@index([expiresAt])
+}
